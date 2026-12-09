@@ -66,7 +66,7 @@ OptoCurator works with a 2-phase workflow:
 2. Create a new project (**File → New project**) or open an existing project folder (**File → Open project**).
 3. Add one or more session folders saved in Detection mode via **File → Add experiment**.
 4. Configure features used for clustering and active learning via **Clustering → Feature settings**.
-5. Optional: Seed initial response clusters with **Clustering → Seed clusters** or cluster the full dataset directly with **Clustering → Run clustering** (Agglomerative, K-Means, or GMM).
+5. Optional: Seed initial response clusters with **Clustering →  Initialize clusters** or cluster the full dataset directly with **Clustering → Cluster all data** (Agglomerative, K-Means, or GMM).
 6. Enable **Active learning** in the status bar or **Clustering** menu to surface the highest-uncertainty unit (`G` to jump to the suggested unit), and assign units to clusters using keyboard hotkeys.
 7. Optionally enable **Auto-assign** and tune the **Confidence threshold** to automatically label unassigned units that exceed your confidence cutoff.
 8. Inspect and curate cells in an existing cluster by clicking on a cluster card. Merge clusters by shift-dragging one cluster card onto another.

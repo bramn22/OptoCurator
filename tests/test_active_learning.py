@@ -587,7 +587,8 @@ def test_feature_settings_dialog_lifecycle(qapp):
     assert reset_cfg.use_psth_profile is True
     assert reset_cfg.psth_normalization == "area_normalized"
     assert reset_cfg.time_window_ms == (0.0, 25.0)
-    assert reset_cfg.bin_size_ms == 2.0
+    assert reset_cfg.bin_size_ms == pytest.approx(0.5)
+    assert reset_cfg.psth_gaussian_sigma_ms == pytest.approx(1.0)
     assert reset_cfg.psth_use_pca is True
     assert reset_cfg.psth_pca_variance_explained == pytest.approx(0.80)
     dlg.close()

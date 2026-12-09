@@ -314,7 +314,6 @@ def test_clustering_view_four_column_card_grid(qapp):
     """Verify cluster cards in ClusteringView are arranged in a 4-column grid."""
     view = ClusteringView(load_mock=True)
     view.resize(1920, 1080)
-    view.show()
     qapp.processEvents()
     params = ClusteringParameters(n_clusters=4)
     ok = view.run_clustering(params)
@@ -1422,7 +1421,7 @@ def test_generate_psth_matrix_with_real_spikes():
     np.testing.assert_allclose(psth_mat[0, :], expected_res["psth_rates"])
 
     # Verify result was stored in cache
-    cache_key = ("sess1_u0027", (-30.0, 50.0), 2.0, True, 2.0)
+    cache_key = ("sess1_u0027", (-30.0, 50.0), 2.0, True, 1.0)
     assert cache_key in cache
     np.testing.assert_allclose(cache[cache_key], expected_res["psth_rates"])
 
@@ -2557,7 +2556,7 @@ def test_clustering_view_embedding_controls_and_seeding_dialog(qapp):
 
     # 3. Clustering button
     assert hasattr(view, "btn_cluster")
-    assert "clustering" in view.btn_cluster.text().lower()
+    assert "cluster" in view.btn_cluster.text().lower()
 
     view.close()
 
@@ -3047,12 +3046,12 @@ def test_peak_rate_and_signed_peak_response_rate_pulse_window():
     base_10 = np.full(25, 10.0)
     base_40 = np.full(25, 40.0)
     psth_cache = {
-        ("u_exc", (-50.0, 0.0), bin_ms, False, 2.0): base_10,
-        ("u_exc", win, bin_ms, False, 2.0): np.array([10.0, 50.0, 10.0, 10.0, 10.0, 10.0, 10.0]),
-        ("u_rebound", (-50.0, 0.0), bin_ms, False, 2.0): base_10,
-        ("u_rebound", win, bin_ms, False, 2.0): np.array([10.0, 50.0, 10.0, 10.0, 10.0, 200.0, 300.0]),
-        ("u_inh", (-50.0, 0.0), bin_ms, False, 2.0): base_40,
-        ("u_inh", win, bin_ms, False, 2.0): np.array([40.0, 5.0, 40.0, 40.0, 40.0, 250.0, 250.0]),
+        ("u_exc", (-50.0, 0.0), bin_ms, False, 1.0): base_10,
+        ("u_exc", win, bin_ms, False, 1.0): np.array([10.0, 50.0, 10.0, 10.0, 10.0, 10.0, 10.0]),
+        ("u_rebound", (-50.0, 0.0), bin_ms, False, 1.0): base_10,
+        ("u_rebound", win, bin_ms, False, 1.0): np.array([10.0, 50.0, 10.0, 10.0, 10.0, 200.0, 300.0]),
+        ("u_inh", (-50.0, 0.0), bin_ms, False, 1.0): base_40,
+        ("u_inh", win, bin_ms, False, 1.0): np.array([40.0, 5.0, 40.0, 40.0, 40.0, 250.0, 250.0]),
     }
 
     cfg = FeatureConfiguration(
@@ -3100,14 +3099,14 @@ def test_time_to_response_threshold_and_fallback():
         {"global_unit_id": "u_end", "session_id": "s", "unit_id": 3},
     ])
     psth_cache = {
-        ("u_two_step", win, bin_ms, False, 2.0): np.concatenate([
+        ("u_two_step", win, bin_ms, False, 1.0): np.concatenate([
             base, np.array([10.0, 13.0, 10.0, 10.0, 20.0, 10.0, 10.0, 10.0, 10.0, 10.0])
         ]),
-        ("u_early", win, bin_ms, False, 2.0): np.concatenate([
+        ("u_early", win, bin_ms, False, 1.0): np.concatenate([
             base, np.array([10.0, 20.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0])
         ]),
-        ("u_flat", win, bin_ms, False, 2.0): np.concatenate([base, np.full(10, 10.0)]),
-        ("u_end", win, bin_ms, False, 2.0): np.concatenate([base, np.array([10.0] * 9 + [25.0])]),
+        ("u_flat", win, bin_ms, False, 1.0): np.concatenate([base, np.full(10, 10.0)]),
+        ("u_end", win, bin_ms, False, 1.0): np.concatenate([base, np.array([10.0] * 9 + [25.0])]),
     }
 
     def _run(std_thresh: float) -> np.ndarray:
@@ -3151,12 +3150,12 @@ def test_area_normalized_psth_l1_and_pca_compression():
         {"global_unit_id": "u_b", "session_id": "s", "unit_id": 2},
     ])
     psth_cache = {
-        ("u_a1", win, bin_ms, False, 2.0): shape_a,
-        ("u_a10", win, bin_ms, False, 2.0): shape_a * 10.0,  # 10x firing rate, identical L1 shape
-        ("u_b", win, bin_ms, False, 2.0): shape_b,
-        ("u_a1", (-50.0, 0.0), bin_ms, False, 2.0): np.ones(25),
-        ("u_a10", (-50.0, 0.0), bin_ms, False, 2.0): np.ones(25) * 10.0,
-        ("u_b", (-50.0, 0.0), bin_ms, False, 2.0): np.ones(25),
+        ("u_a1", win, bin_ms, False, 1.0): shape_a,
+        ("u_a10", win, bin_ms, False, 1.0): shape_a * 10.0,  # 10x firing rate, identical L1 shape
+        ("u_b", win, bin_ms, False, 1.0): shape_b,
+        ("u_a1", (-50.0, 0.0), bin_ms, False, 1.0): np.ones(25),
+        ("u_a10", (-50.0, 0.0), bin_ms, False, 1.0): np.ones(25) * 10.0,
+        ("u_b", (-50.0, 0.0), bin_ms, False, 1.0): np.ones(25),
     }
 
     # Verify normalize_psth_waveform L1 sum == 1.0

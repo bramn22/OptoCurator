@@ -138,8 +138,8 @@ def test_wp8_menus_and_mode_aware_visibility(qapp):
         # Clustering menu items & AL gating
         clustering_texts = _visible_action_texts(win.clustering_menu)
         for expected in (
-            "Seed clusters…",
-            "Run clustering…",
+            "Initialize clusters…",
+            "Cluster all data…",
             "Feature settings…",
             "Customize clusters…",
             "Active learning",
@@ -289,7 +289,7 @@ def test_wp8_section12_dialogs_contracts(qapp):
         assert dlg_hier.chk_use_embedding_features is not None
         assert dlg_hier.radio_keep_curated is not None
         assert dlg_hier.radio_replace_all is not None
-        assert dlg_hier.btn_run.text() == "Run clustering"
+        assert dlg_hier.btn_run.text() == "Cluster all data"
     finally:
         dlg_hier.close()
 
@@ -303,7 +303,7 @@ def test_wp8_section12_dialogs_contracts(qapp):
         assert dlg_seed.spin_min_size is not None
         assert dlg_seed.radio_keep_curated is not None
         assert dlg_seed.radio_replace_all is not None
-        assert dlg_seed.btn_run.text() == "Seed clusters"
+        assert dlg_seed.btn_run.text() == "Initialize clusters"
     finally:
         dlg_seed.close()
 

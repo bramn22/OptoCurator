@@ -245,7 +245,12 @@ def test_marginal_distributions_populate_on_load(qapp):
 
     for key, val in candidate_vals.items():
         line = view.marginal_widget.lines[key]
-        assert line.value() == pytest.approx(val, rel=1e-3)
+        if key == "salt_p_value":
+            pop_lo = view.marginal_widget._pop_bounds[key][0]
+            expected_pos = max(pop_lo, float(np.log10(val)))
+            assert line.value() == pytest.approx(expected_pos, rel=1e-3)
+        else:
+            assert line.value() == pytest.approx(val, rel=1e-3)
         plot = view.marginal_widget.plots[key]
         view_range = plot.viewRange()
         # Ensure the indicator is within the plot X-range

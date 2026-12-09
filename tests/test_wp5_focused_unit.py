@@ -366,3 +366,327 @@ def test_wp5_action_row_undo_redo_and_unassign(qapp, qtbot):
     assert view.btn_unassign.isHidden()
 
     view.close()
+
+
+def test_wp5_marginal_kde_boundary_values_and_domain_clamping(qapp):
+    """Boundary metric values stay strictly inside physical domain bounds and use tighter bandwidth than Scott's rule."""
+    import pandas as pd
+    import pytest
+    from scipy.stats import gaussian_kde
+    from optocurator.ui.view_clusters import MarginalDistributionsWidget
+
+    widget = MarginalDistributionsWidget()
+    try:
+        df = pd.DataFrame(
+            {
+                "latency_ms": [0.0, 2.5, 5.0, 10.0, 18.0],
+                "jitter_ms": [0.0, 0.5, 1.2, 2.8, 4.5],
+                "reliability": [0.0, 0.25, 0.6, 0.85, 1.0],
+                "salt_p_value": [0.001, 0.01, 0.05, 0.4, 1.0],
+            }
+        )
+        widget.update_distributions(df)
+        qapp.processEvents()
+
+        expected_domains = {
+            "latency_ms": (0.0, None),
+            "jitter_ms": (0.0, None),
+            "reliability": (0.0, 1.0),
+            "salt_p_value": (-3.0, 0.0),  # log10 space for min=0.001 -> [-3.0, 0.0]
+        }
+
+        for key, (dom_lo, dom_hi) in expected_domains.items():
+            vals = df[key].to_numpy(dtype=np.float64)
+            pop_min, pop_max = widget._pop_bounds[key]
+            assert pop_min >= dom_lo - 1e-12
+            if key == "salt_p_value":
+                assert pop_min == pytest.approx(-3.0)
+                assert pop_max == pytest.approx(0.0)
+            else:
+                assert pop_min <= float(np.min(vals))
+                assert pop_max >= float(np.max(vals))
+            if dom_hi is not None:
+                assert pop_max <= dom_hi + 1e-12
+
+            x, y = widget.curves[key].getData()
+            assert x is not None and len(x) > 2
+            assert float(x[0]) == pytest.approx(pop_min)
+            assert float(x[-1]) == pytest.approx(pop_max)
+            assert np.all(x >= dom_lo - 1e-12)
+            if dom_hi is not None:
+                assert np.all(x <= dom_hi + 1e-12)
+            assert np.all(np.isfinite(y))
+            assert float(np.max(y)) == pytest.approx(1.0)
+
+        # Verify _evaluate_bounded_kde produces a tighter (narrower) peak than default Scott's bandwidth
+        sample = np.array([4.0, 4.4, 4.8, 5.0, 5.3, 5.7, 6.0], dtype=np.float64)
+        grid = np.linspace(0.0, 15.0, 200)
+        tight_dens = MarginalDistributionsWidget._evaluate_bounded_kde("latency_ms", sample, grid)
+        scott_raw = gaussian_kde(sample)(grid) + gaussian_kde(sample)(-grid)
+        scott_dens = scott_raw / float(np.max(scott_raw))
+        assert float(np.trapezoid(tight_dens, grid)) < float(np.trapezoid(scott_dens, grid))
+    finally:
+        widget.close()
+
+
+def test_wp5_marginal_kde_constant_boundary_values(qapp):
+    """Constant boundary values produce non-degenerate ranges strictly within physical domains."""
+    import pandas as pd
+    from optocurator.ui.view_clusters import MarginalDistributionsWidget
+
+    widget = MarginalDistributionsWidget()
+    try:
+        # Case 1: reliability == 1.0, salt_p_value == 1.0, latency_ms == 0.0, jitter_ms == 0.0
+        df_hi_lo = pd.DataFrame(
+            {
+                "latency_ms": [0.0, 0.0, 0.0, 0.0],
+                "jitter_ms": [0.0, 0.0, 0.0, 0.0],
+                "reliability": [1.0, 1.0, 1.0, 1.0],
+                "salt_p_value": [1.0, 1.0, 1.0, 1.0],
+            }
+        )
+        widget.update_distributions(df_hi_lo)
+        qapp.processEvents()
+
+        for key in ("latency_ms", "jitter_ms"):
+            lo, hi = widget._pop_bounds[key]
+            assert hi > lo
+            assert lo >= 0.0
+            x, y = widget.curves[key].getData()
+            assert np.all(x >= 0.0) and np.all(np.isfinite(y))
+
+        lo, hi = widget._pop_bounds["reliability"]
+        assert hi > lo
+        assert 0.0 <= lo and hi <= 1.0
+        x, y = widget.curves["reliability"].getData()
+        assert np.all(x >= 0.0) and np.all(x <= 1.0) and np.all(np.isfinite(y))
+
+        s_lo, s_hi = widget._pop_bounds["salt_p_value"]
+        assert s_lo < s_hi and s_hi == 0.0
+        sx, sy = widget.curves["salt_p_value"].getData()
+        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= 0.0 + 1e-12) and np.all(np.isfinite(sy))
+
+        # Case 2: all reliability == 0.0 and salt_p_value == 0.0
+        df_zero = pd.DataFrame(
+            {
+                "latency_ms": [5.0, 5.0, 5.0],
+                "jitter_ms": [0.0, 0.0, 0.0],
+                "reliability": [0.0, 0.0, 0.0],
+                "salt_p_value": [0.0, 0.0, 0.0],
+            }
+        )
+        widget.update_distributions(df_zero)
+        qapp.processEvents()
+
+        lo, hi = widget._pop_bounds["reliability"]
+        assert hi > lo
+        assert 0.0 <= lo and hi <= 1.0
+        x, y = widget.curves["reliability"].getData()
+        assert np.all(x >= 0.0) and np.all(x <= 1.0) and np.all(np.isfinite(y))
+
+        s_lo, s_hi = widget._pop_bounds["salt_p_value"]
+        assert s_lo < s_hi and s_hi == 0.0
+        sx, sy = widget.curves["salt_p_value"].getData()
+        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= 0.0 + 1e-12) and np.all(np.isfinite(sy))
+    finally:
+        widget.close()
+
+
+def test_wp5_marginal_kde_cluster_overlay_full_axis_and_single_unit(qapp):
+    """Narrow cluster overlay and 1-unit cluster span full [pop_min, pop_max] with smooth tapering inside domain bounds."""
+    import pandas as pd
+    import pytest
+    from optocurator.ui.view_clusters import MarginalDistributionsWidget
+
+    widget = MarginalDistributionsWidget()
+    try:
+        pop_df = pd.DataFrame(
+            {
+                "latency_ms": [1.0, 3.0, 6.0, 10.0, 15.0, 20.0],
+                "jitter_ms": [0.1, 0.4, 0.9, 1.5, 2.5, 4.0],
+                "reliability": [0.1, 0.3, 0.5, 0.7, 0.85, 1.0],
+                "salt_p_value": [0.001, 0.005, 0.02, 0.1, 0.5, 0.9],
+            }
+        )
+        widget.update_distributions(pop_df)
+
+        # Narrow cluster overlay: reliability in [0.7, 0.95] on [0.1, 1.0] population
+        narrow_df = pd.DataFrame(
+            {
+                "latency_ms": [2.0, 3.0, 4.0, 5.0],
+                "jitter_ms": [0.2, 0.3, 0.5, 0.7],
+                "reliability": [0.7, 0.78, 0.88, 0.95],
+                "salt_p_value": [0.002, 0.004, 0.008, 0.015],
+            }
+        )
+        widget.update_cluster_distribution(narrow_df, color_hex="#2563EB", cluster_name="Fast")
+        qapp.processEvents()
+
+        rel_x, rel_y = widget.cluster_curves["reliability"].getData()
+        pop_lo, pop_hi = widget._pop_bounds["reliability"]
+        assert float(rel_x[0]) == pytest.approx(pop_lo)
+        assert float(rel_x[-1]) == pytest.approx(pop_hi)
+        assert np.all(rel_x >= 0.0) and np.all(rel_x <= 1.0)
+        assert np.all(np.isfinite(rel_y)) and float(np.max(rel_y)) == pytest.approx(1.0)
+        # Smoothly tapered tail far from cluster values (at pop_lo ~ 0.028)
+        assert float(rel_y[1]) < 0.05
+
+        # 1-unit cluster right at upper/lower boundaries (reliability=1.0, jitter_ms=0.1)
+        single_df = pd.DataFrame(
+            {
+                "latency_ms": [1.0],
+                "jitter_ms": [0.1],
+                "reliability": [1.0],
+                "salt_p_value": [0.001],
+            }
+        )
+        widget.update_cluster_distribution(single_df, color_hex="#10B981", cluster_name="Singleton")
+        qapp.processEvents()
+
+        for key in ("latency_ms", "jitter_ms", "reliability", "salt_p_value"):
+            cx, cy = widget.cluster_curves[key].getData()
+            p_lo, p_hi = widget._pop_bounds[key]
+            assert cx is not None and len(cx) > 2
+            assert float(cx[0]) == pytest.approx(p_lo)
+            assert float(cx[-1]) == pytest.approx(p_hi)
+            if key == "salt_p_value":
+                assert np.all(cx >= p_lo - 1e-12) and np.all(cx <= 0.0 + 1e-12)
+            elif key == "reliability":
+                assert np.all(cx >= 0.0) and np.all(cx <= 1.0)
+            else:
+                assert np.all(cx >= 0.0)
+            assert np.all(np.isfinite(cy)) and float(np.max(cy)) == pytest.approx(1.0)
+    finally:
+        widget.close()
+
+
+def test_wp5_marginal_axis_bounds_and_clean_ticks(qapp):
+    """Verify uniform _compute_clean_range_ticks, log10 SALT p axis, midpoint subticks, and non-dropped edge labels."""
+    import pandas as pd
+    import pytest
+    from PyQt6.QtGui import QImage, QPainter
+    from optocurator.ui.view_clusters import (
+        MarginalDistributionsWidget,
+        _compute_clean_range_ticks,
+    )
+
+    # 1. _compute_clean_range_ticks(0.0, 9.5, max_ticks=4): strictly uniform ticks starting at 0
+    ticks_0_95 = _compute_clean_range_ticks(0.0, 9.5, max_ticks=4)[0]
+    assert 2 <= len(ticks_0_95) <= 4
+    assert ticks_0_95[0] == (0.0, "0")
+    positions = np.array([pos for pos, _lbl in ticks_0_95], dtype=np.float64)
+    diffs = np.diff(positions)
+    assert np.allclose(diffs, diffs[0], atol=1e-9), f"Non-uniform tick spacing: {ticks_0_95}"
+
+    def _drawn_labels(axis_item) -> list[str]:
+        img = QImage(200, 60, QImage.Format.Format_ARGB32)
+        painter = QPainter(img)
+        try:
+            specs = axis_item.generateDrawSpecs(painter)
+        finally:
+            painter.end()
+        assert specs is not None
+        _axis_spec, _tick_specs, text_specs = specs
+        return [str(txt) for _rect, _flags, txt in text_specs]
+
+    def _assert_midpoint_subticks(axis_item) -> None:
+        assert len(axis_item._tickLevels) >= 2
+        major = axis_item._tickLevels[0]
+        minor = axis_item._tickLevels[1]
+        assert len(minor) >= len(major) - 1
+        assert all(lbl == "" for _pos, lbl in minor)
+        minor_pos = [float(pos) for pos, _lbl in minor]
+        for idx in range(len(major) - 1):
+            expected_mid = 0.5 * (float(major[idx][0]) + float(major[idx + 1][0]))
+            assert any(abs(mp - expected_mid) < 1e-6 for mp in minor_pos), (
+                f"Missing midpoint {expected_mid} in {minor_pos} for major {major}"
+            )
+
+    widget = MarginalDistributionsWidget()
+    try:
+        widget.show()
+
+        # 2. 100-permutation SALT floor (1/101 ~ 0.0099 -> log10 bounds (-2.0, 0.0))
+        df_100 = pd.DataFrame(
+            {
+                "latency_ms": [2.0, 4.5, 7.0, 9.5],
+                "jitter_ms": [0.3, 0.8, 1.4, 2.2],
+                "reliability": [0.4, 0.6, 0.8, 0.9],
+                "salt_p_value": [1.0 / 101.0, 0.03, 0.08, 0.25],
+            }
+        )
+        widget.update_distributions(df_100)
+        qapp.processEvents()
+
+        # latency_ms and jitter_ms: start at 0.0, strict padding=0.0 viewRange, uniform major ticks, midpoint subticks, edge "0" drawn
+        for key in ("latency_ms", "jitter_ms"):
+            lo, hi = widget._pop_bounds[key]
+            assert lo == pytest.approx(0.0)
+            assert hi > 0.0
+            xr = widget.plots[key].getViewBox().viewRange()[0]
+            assert xr[0] == pytest.approx(lo, abs=1e-9)
+            assert xr[1] == pytest.approx(hi, abs=1e-9)
+            bottom_ax = widget.plots[key].getAxis("bottom")
+            ax_ticks = bottom_ax._tickLevels[0]
+            assert ax_ticks[0] == (0.0, "0")
+            t_pos = np.array([p for p, _l in ax_ticks], dtype=np.float64)
+            t_diffs = np.diff(t_pos)
+            assert len(t_diffs) >= 1 and np.allclose(t_diffs, t_diffs[0], atol=1e-9)
+            _assert_midpoint_subticks(bottom_ax)
+            assert "0" in _drawn_labels(bottom_ax)
+
+        # reliability: (0.0, 1.0), strict padding=0.0 viewRange, exact major ticks, midpoint subticks, edge "0" and "1" drawn
+        assert widget._pop_bounds["reliability"] == (0.0, 1.0)
+        rel_xr = widget.plots["reliability"].getViewBox().viewRange()[0]
+        assert rel_xr[0] == pytest.approx(0.0, abs=1e-9)
+        assert rel_xr[1] == pytest.approx(1.0, abs=1e-9)
+        rel_ax = widget.plots["reliability"].getAxis("bottom")
+        assert rel_ax._tickLevels[0] == [(0.0, "0"), (0.5, "0.5"), (1.0, "1")]
+        _assert_midpoint_subticks(rel_ax)
+        rel_drawn = _drawn_labels(rel_ax)
+        assert "0" in rel_drawn and "1" in rel_drawn
+
+        # salt_p_value (100 perms): log10 bounds (-2.0, 0.0), strict padding=0.0 viewRange, leftmost tick "≤0.01", drawn, midpoint subticks
+        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-2.0), pytest.approx(0.0))
+        salt_xr_100 = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
+        assert salt_xr_100[0] == pytest.approx(-2.0, abs=1e-9)
+        assert salt_xr_100[1] == pytest.approx(0.0, abs=1e-9)
+        salt_ax = widget.plots["salt_p_value"].getAxis("bottom")
+        assert salt_ax._tickLevels[0][0] == (pytest.approx(-2.0), "≤0.01")
+        _assert_midpoint_subticks(salt_ax)
+        salt_drawn_100 = _drawn_labels(salt_ax)
+        assert "≤0.01" in salt_drawn_100 and "1" in salt_drawn_100
+
+        # Candidate value mapping in log10 space: 0.1 -> -1.0, 1/101 -> clamped to -2.0 with readout "≤ 0.01"
+        widget.set_candidate_values({"salt_p_value": 0.1})
+        assert widget.lines["salt_p_value"].value() == pytest.approx(-1.0)
+        widget.set_candidate_values({"salt_p_value": 1.0 / 101.0})
+        assert widget.lines["salt_p_value"].value() == pytest.approx(-2.0)
+        assert widget.value_labels["salt_p_value"].text() == "≤ 0.01"
+
+        # 3. 1000-permutation SALT floor (1/1001 ~ 0.000999 -> log10 bounds (-3.0, 0.0), strict padding=0.0, "≤0.001" drawn)
+        df_1000 = pd.DataFrame(
+            {
+                "latency_ms": [2.0, 4.5, 7.0, 9.5],
+                "jitter_ms": [0.3, 0.8, 1.4, 2.2],
+                "reliability": [0.4, 0.6, 0.8, 0.9],
+                "salt_p_value": [1.0 / 1001.0, 0.005, 0.04, 0.20],
+            }
+        )
+        widget.update_distributions(df_1000)
+        qapp.processEvents()
+
+        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-3.0), pytest.approx(0.0))
+        salt_xr_1000 = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
+        assert salt_xr_1000[0] == pytest.approx(-3.0, abs=1e-9)
+        assert salt_xr_1000[1] == pytest.approx(0.0, abs=1e-9)
+        assert salt_ax._tickLevels[0][0] == (pytest.approx(-3.0), "≤0.001")
+        _assert_midpoint_subticks(salt_ax)
+        salt_drawn_1000 = _drawn_labels(salt_ax)
+        assert "≤0.001" in salt_drawn_1000 and "1" in salt_drawn_1000
+
+        widget.set_candidate_values({"salt_p_value": 1.0 / 1001.0})
+        assert widget.lines["salt_p_value"].value() == pytest.approx(-3.0)
+        assert widget.value_labels["salt_p_value"].text() == "≤ 0.001"
+    finally:
+        widget.close()

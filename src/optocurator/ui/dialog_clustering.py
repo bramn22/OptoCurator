@@ -266,7 +266,7 @@ class HierarchicalClusteringDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         btn_box.addWidget(self.btn_cancel)
 
-        self.btn_run = QPushButton("Run clustering")
+        self.btn_run = QPushButton("Cluster all data")
         self.btn_run.setStyleSheet(DIALOG_PRIMARY_BUTTON_STYLE)
         self.btn_run.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_run.clicked.connect(self.accept)

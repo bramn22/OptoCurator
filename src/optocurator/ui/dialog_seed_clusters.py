@@ -45,7 +45,7 @@ class SeedClustersDialog(QDialog):
         super().__init__(parent)
         self.params = current_params or AffinityPropagationParameters()
         self.feature_config = feature_config or FeatureConfiguration()
-        self.setWindowTitle("Seed Clusters (Affinity Propagation)")
+        self.setWindowTitle("Initialize clusters (Affinity Propagation)")
         self.setFixedWidth(480)
         self.setModal(True)
 
@@ -194,7 +194,7 @@ class SeedClustersDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         btn_box.addWidget(self.btn_cancel)
 
-        self.btn_run = QPushButton("Seed clusters")
+        self.btn_run = QPushButton("Initialize clusters")
         self.btn_run.setStyleSheet(DIALOG_PRIMARY_BUTTON_STYLE)
         self.btn_run.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_run.clicked.connect(self.accept)

@@ -26,8 +26,8 @@ def test_wp6_toolbar_controls_and_menus(qapp):
     assert view.lbl_clusters_count_chip.text() == str(n_clusters)
 
     # Primary toolbar buttons
-    assert view.btn_seed_clusters.text() == "Seed clusters"
-    assert view.btn_cluster.text() == "Run clustering"
+    assert view.btn_seed_clusters.text() == "Initialize clusters"
+    assert view.btn_cluster.text() == "Cluster all data"
     assert view.btn_reset_clusters.text() == "↻ Reset clustering"
 
     # View Options menu (☰)

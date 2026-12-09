@@ -2,6 +2,7 @@
 
 import atexit
 import html
+import math
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
@@ -416,30 +417,34 @@ def _short_session_id(session_id: str) -> str:
 def _compute_clean_range_ticks(
     vmin: float,
     vmax: float,
-    max_ticks: int = 3,
+    max_ticks: int = 4,
+    include_start: bool = False,
 ) -> List[List[Tuple[float, str]]]:
-    """Compute 2 to `max_ticks` clean, non-overlapping axis ticks strictly inside [vmin, vmax]."""
+    """Compute 2 to `max_ticks` strictly uniformly-spaced axis ticks inside [vmin, vmax]."""
     lo = float(vmin)
     hi = float(vmax)
     if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
         return [[(0.0, "0")]]
     span = hi - lo
-    # Keep a small inner margin so PyQtGraph does not clip edge tick labels.
-    inner_lo = lo + 0.04 * span
-    inner_hi = hi - 0.04 * span
+    use_start = bool(include_start or abs(lo) < 1e-12)
+    inner_lo = lo if use_start else (lo + 0.04 * span)
+    inner_hi = hi if use_start else (hi - 0.04 * span)
     raw_step = span / max(1, max_ticks - 1)
     mag = 10.0 ** float(np.floor(np.log10(raw_step)))
 
     candidate_steps = [
         10.0 * mag,
         5.0 * mag,
+        4.0 * mag,
+        3.0 * mag,
         2.0 * mag,
         1.0 * mag,
         0.5 * mag,
         0.2 * mag,
         0.1 * mag,
     ]
-    ticks: List[Tuple[float, str]] = []
+    best_in_range: List[Tuple[float, str]] = []
+    fallback_over: List[Tuple[float, str]] = []
     for step in candidate_steps:
         if step <= 0:
             continue
@@ -459,23 +464,24 @@ def _compute_clean_range_ticks(
             )
             cand.append((clean_v, label))
             val += step
-            if len(cand) > 12:
+            if len(cand) > 20:
                 break
-        if len(cand) >= 2:
-            if len(cand) > max_ticks:
-                idxs = np.linspace(0, len(cand) - 1, max_ticks, dtype=int)
-                cand = [cand[int(idx)] for idx in idxs]
-            ticks = cand
-            break
+        if 2 <= len(cand) <= max_ticks:
+            if len(cand) > len(best_in_range):
+                best_in_range = cand
+        elif len(cand) > max_ticks and not fallback_over:
+            fallback_over = cand
 
-    if len(ticks) < 2:
-        t0 = lo + 0.08 * span
-        t1 = hi - 0.08 * span
-        ticks = [
-            (t0, f"{t0:.2g}"),
-            (t1, f"{t1:.2g}"),
-        ]
-    return [ticks]
+    if best_in_range:
+        return [best_in_range]
+
+    if fallback_over:
+        stride = max(1, int(math.ceil(len(fallback_over) / max(1, max_ticks))))
+        return [fallback_over[::stride]]
+
+    t0 = lo if use_start else (lo + 0.08 * span)
+    t1 = hi if use_start else (hi - 0.08 * span)
+    return [[(t0, "0" if abs(t0) < 1e-12 else f"{t0:.2g}"), (t1, f"{t1:.2g}")]]
 
 
 def _make_sliders_icon(size: int = 16, color_hex: str = COLOR_TEXT_SECONDARY) -> QIcon:
@@ -502,8 +508,77 @@ def _make_sliders_icon(size: int = 16, color_hex: str = COLOR_TEXT_SECONDARY) ->
     return QIcon(pix)
 
 
+class _EdgeSafeBottomAxisItem(pg.AxisItem):
+    """Bottom axis item that keeps edge tick labels visible instead of clipping them."""
+
+    def generateDrawSpecs(self, p: Any) -> Any:  # noqa: N802
+        axisSpec, tickSpecs, textSpecs = super().generateDrawSpecs(p)
+        if not self._tickLevels or not self._tickLevels[0]:
+            return axisSpec, tickSpecs, textSpecs
+
+        bounds = self.boundingRect()
+        lo, hi = self.range
+        span = float(hi - lo)
+        if not np.isfinite(span) or span <= 0.0:
+            return axisSpec, tickSpecs, textSpecs
+
+        major_ticks = [(float(v), str(lbl)) for v, lbl in self._tickLevels[0] if str(lbl)]
+        if not major_ticks:
+            return axisSpec, tickSpecs, textSpecs
+
+        existing_texts = {txt for _r, _f, txt in textSpecs}
+        tick_font = self.style.get("tickFont")
+        if tick_font is not None:
+            p.setFont(tick_font)
+        if textSpecs:
+            text_y = float(textSpecs[0][0].top())
+        else:
+            offset = self.style.get("tickTextOffset", 3)
+            if isinstance(offset, (list, tuple)):
+                offset = offset[0]
+            text_y = float(bounds.top()) + float(offset) + 2.0
+        text_flags = int(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextDontClip
+        )
+
+        extra_specs = []
+        edge_candidates = [major_ticks[0]]
+        if len(major_ticks) > 1:
+            edge_candidates.append(major_ticks[-1])
+        for pos, lbl in edge_candidates:
+            if lbl in existing_texts:
+                continue
+            if pos < lo - 1e-9 or pos > hi + 1e-9:
+                continue
+            x_px = bounds.left() + ((pos - lo) / span) * bounds.width()
+            br = p.boundingRect(
+                QRectF(0.0, 0.0, 200.0, 40.0),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
+                lbl,
+            )
+            w = float(br.width())
+            h = float(br.height())
+            left_x = max(bounds.left(), min(bounds.right() - w, x_px - 0.5 * w))
+            rect = QRectF(left_x, text_y, w, h)
+            extra_specs.append((rect, text_flags, lbl))
+            existing_texts.add(lbl)
+
+        if extra_specs:
+            textSpecs = list(textSpecs) + extra_specs
+            textSpecs.sort(key=lambda item: item[0].left())
+        return axisSpec, tickSpecs, textSpecs
+
+
 class MarginalDistributionsWidget(QWidget):
     """Mini population distribution curves with vertical marker tracking focused unit."""
+
+    _METRIC_DOMAIN_BOUNDS: Dict[str, Tuple[Optional[float], Optional[float]]] = {
+        "latency_ms": (0.0, None),
+        "jitter_ms": (0.0, None),
+        "reliability": (0.0, 1.0),
+        "salt_p_value": (0.0, 1.0),
+    }
+    _KDE_BW_SCALE: float = 0.75
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -541,6 +616,7 @@ class MarginalDistributionsWidget(QWidget):
         self.value_items: Dict[str, pg.TextItem] = {}
         self.value_labels: Dict[str, QLabel] = {}
         self._pop_bounds: Dict[str, Tuple[float, float]] = {}
+        self._salt_floor: float = SALT_P_RESOLUTION_FLOOR
 
         metrics = [
             ("latency_ms", "Latency (ms)"),
@@ -571,12 +647,13 @@ class MarginalDistributionsWidget(QWidget):
             cell_header.addWidget(lbl_val)
             cell_layout.addLayout(cell_header)
 
-            p = pg.PlotWidget()
+            p = pg.PlotWidget(axisItems={"bottom": _EdgeSafeBottomAxisItem("bottom")})
             p.setFixedSize(*PLOT_METRIC_KDE_SIZE)
             p.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             p.setMouseEnabled(x=False, y=False)
             apply_plot_style(p, compact=True)
             p.hideAxis("left")
+            p.getPlotItem().setContentsMargins(6, 2, 6, 2)
 
             # Population curve (subtle gray)
             curve = p.plot(
@@ -640,6 +717,168 @@ class MarginalDistributionsWidget(QWidget):
             return f"{val:.2f}"
         return f"{val:.2f}"
 
+    @classmethod
+    def _add_midpoint_subticks(
+        cls,
+        major_ticks: List[Tuple[float, str]],
+        lo: float,
+        hi: float,
+    ) -> List[List[Tuple[float, str]]]:
+        """Return [major_ticks, unlabeled_midpoint_subticks] for a marginal plot axis."""
+        if len(major_ticks) < 2:
+            return [major_ticks]
+        minor_positions: List[float] = []
+        for idx in range(len(major_ticks) - 1):
+            mid = 0.5 * (float(major_ticks[idx][0]) + float(major_ticks[idx + 1][0]))
+            minor_positions.append(mid)
+        step = float(major_ticks[-1][0]) - float(major_ticks[-2][0])
+        if step > 0.0:
+            extra = float(major_ticks[-1][0]) + 0.5 * step
+            if extra <= hi + 1e-9 and extra > float(major_ticks[-1][0]) + 1e-9:
+                minor_positions.append(extra)
+        minor_ticks = [(pos, "") for pos in minor_positions if lo - 1e-9 <= pos <= hi + 1e-9]
+        return [major_ticks, minor_ticks]
+
+    @classmethod
+    def _infer_salt_floor(cls, vals: np.ndarray) -> float:
+        """Infer nominal SALT p resolution floor from observed values."""
+        min_v = float(np.min(vals)) if len(vals) > 0 else SALT_P_RESOLUTION_FLOOR
+        if min_v < 0.009:
+            exp = int(math.floor(math.log10(max(min_v, 1e-6)) + 0.05))
+            return float(10.0 ** exp)
+        return float(SALT_P_RESOLUTION_FLOOR)
+
+    @classmethod
+    def _bounded_range(
+        cls,
+        key: str,
+        vals: np.ndarray,
+        salt_floor: Optional[float] = None,
+    ) -> Tuple[float, float]:
+        """Return metric-specific [lo, hi] range strictly respecting physical domain bounds."""
+        if key == "reliability":
+            return (0.0, 1.0)
+
+        max_v = float(np.max(vals))
+        if key == "latency_ms":
+            max_clamped = max(0.0, max_v)
+            pad = max(max_clamped, 0.5) * 0.08
+            return (0.0, max(max_clamped + pad, 1.0))
+
+        if key == "jitter_ms":
+            max_clamped = max(0.0, max_v)
+            pad = max(max_clamped, 0.5) * 0.08
+            return (0.0, max(max_clamped + pad, 0.5))
+
+        if key == "salt_p_value":
+            floor_p = float(salt_floor) if salt_floor is not None else cls._infer_salt_floor(vals)
+            lo_log = float(math.log10(max(floor_p, 1e-6)))
+            return (lo_log, 0.0)
+
+        domain_lo, domain_hi = cls._METRIC_DOMAIN_BOUNDS.get(key, (None, None))
+
+        def _clamp(v: float) -> float:
+            out = float(v)
+            if domain_lo is not None:
+                out = max(domain_lo, out)
+            if domain_hi is not None:
+                out = min(domain_hi, out)
+            return out
+
+        min_v = _clamp(float(np.min(vals)))
+        max_v = _clamp(max_v)
+        if max_v <= min_v:
+            delta = 0.5
+            return (_clamp(min_v - delta), _clamp(max_v + delta))
+        pad = max(max_v - min_v, 0.01) * 0.08
+        return (_clamp(min_v - pad), _clamp(max_v + pad))
+
+    @classmethod
+    def _ticks_for_metric(
+        cls,
+        key: str,
+        lo: float,
+        hi: float,
+        salt_floor: float = SALT_P_RESOLUTION_FLOOR,
+    ) -> List[List[Tuple[float, str]]]:
+        """Build clean, uniformly-spaced major ticks + unlabeled midpoint subticks."""
+        if key == "reliability":
+            major = [(0.0, "0"), (0.5, "0.5"), (1.0, "1")]
+            return cls._add_midpoint_subticks(major, lo, hi)
+        if key in ("latency_ms", "jitter_ms"):
+            major = _compute_clean_range_ticks(lo, hi, max_ticks=4, include_start=True)[0]
+            return cls._add_midpoint_subticks(major, lo, hi)
+        if key == "salt_p_value":
+            floor_lbl = f"≤{salt_floor:g}"
+            major: List[Tuple[float, str]] = [(lo, floor_lbl)]
+            start_dec = int(math.ceil(lo + 0.5))
+            for exp in range(start_dec, 1):
+                if exp == 0:
+                    lbl = "1"
+                elif exp == -1:
+                    lbl = "0.1"
+                elif exp == -2:
+                    lbl = "0.01"
+                elif exp == -3:
+                    lbl = "0.001"
+                else:
+                    lbl = f"1e{exp}"
+                major.append((float(exp), lbl))
+            return cls._add_midpoint_subticks(major, lo, hi)
+        major = _compute_clean_range_ticks(lo, hi, max_ticks=4, include_start=False)[0]
+        return cls._add_midpoint_subticks(major, lo, hi)
+
+    @classmethod
+    def _evaluate_bounded_kde(
+        cls,
+        key: str,
+        vals: np.ndarray,
+        grid: np.ndarray,
+        fallback_mode: str = "histogram",
+        reflect_lo: Optional[float] = None,
+        reflect_hi: Optional[float] = None,
+    ) -> np.ndarray:
+        """Evaluate tighter-bandwidth boundary-reflected KDE on `grid`, normalized to peak 1.0."""
+        domain_lo, domain_hi = cls._METRIC_DOMAIN_BOUNDS.get(key, (None, None))
+        r_lo = float(reflect_lo) if reflect_lo is not None else domain_lo
+        r_hi = float(reflect_hi) if reflect_hi is not None else domain_hi
+
+        if len(vals) >= 3 and np.std(vals) > 1e-6:
+            try:
+                kde = gaussian_kde(vals, bw_method=lambda k: k.scotts_factor() * cls._KDE_BW_SCALE)
+                density = kde(grid)
+                if r_lo is not None:
+                    density = density + kde(2.0 * r_lo - grid)
+                if r_hi is not None:
+                    density = density + kde(2.0 * r_hi - grid)
+            except Exception:
+                counts, bin_edges = np.histogram(
+                    vals, bins=np.linspace(float(grid[0]), float(grid[-1]), 25), density=True
+                )
+                centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+                density = np.interp(grid, centers, counts, left=0.0, right=0.0)
+        elif fallback_mode == "gaussian" or np.std(vals) <= 1e-6:
+            mean_v = float(np.mean(vals))
+            span = max(float(grid[-1] - grid[0]), 1e-3)
+            sigma = max(float(np.std(vals)), span * 0.03)
+            density = np.exp(-0.5 * ((grid - mean_v) / sigma) ** 2)
+            if r_lo is not None:
+                density = density + np.exp(-0.5 * (((2.0 * r_lo - grid) - mean_v) / sigma) ** 2)
+            if r_hi is not None:
+                density = density + np.exp(-0.5 * (((2.0 * r_hi - grid) - mean_v) / sigma) ** 2)
+        else:
+            counts, bin_edges = np.histogram(
+                vals, bins=np.linspace(float(grid[0]), float(grid[-1]), 20), density=True
+            )
+            centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+            density = np.interp(grid, centers, counts, left=0.0, right=0.0)
+
+        if len(density) > 0:
+            max_d = float(np.max(density))
+            if max_d > 0.0:
+                density = density / max_d
+        return np.asarray(density, dtype=np.float64)
+
     def update_distributions(self, df: pd.DataFrame) -> None:
         """Update density curves based on current pooled population records."""
         if df.empty or len(df) == 0:
@@ -649,35 +888,31 @@ class MarginalDistributionsWidget(QWidget):
 
         for key, curve in self.curves.items():
             vals = df[key].dropna().to_numpy(dtype=np.float64) if key in df.columns else np.array([], dtype=np.float64)
+            vals = vals[np.isfinite(vals)]
             if len(vals) == 0:
                 curve.setData([], [])
                 continue
 
-            min_v, max_v = float(np.min(vals)), float(np.max(vals))
-            if min_v == max_v:
-                min_v -= 0.5
-                max_v += 0.5
-            span = max(max_v - min_v, 0.01)
-            pad = span * 0.08
-            pop_min, pop_max = min_v - pad, max_v + pad
+            if key == "salt_p_value":
+                self._salt_floor = self._infer_salt_floor(vals)
+                pop_min, pop_max = self._bounded_range(key, vals, salt_floor=self._salt_floor)
+                eval_vals = np.log10(np.clip(vals, self._salt_floor, 1.0))
+                r_hi: Optional[float] = pop_max
+            else:
+                pop_min, pop_max = self._bounded_range(key, vals)
+                eval_vals = vals
+                r_hi = 1.0 if key == "reliability" else None
+
             self._pop_bounds[key] = (pop_min, pop_max)
             grid = np.linspace(pop_min, pop_max, 100)
-
-            if len(vals) >= 3:
-                try:
-                    kde = gaussian_kde(vals)
-                    density = kde(grid)
-                except Exception:
-                    counts, bin_edges = np.histogram(vals, bins=np.linspace(pop_min, pop_max, 25), density=True)
-                    centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-                    density = np.interp(grid, centers, counts, left=0.0, right=0.0)
-            else:
-                counts, bin_edges = np.histogram(vals, bins=np.linspace(pop_min, pop_max, 20), density=True)
-                centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-                density = np.interp(grid, centers, counts, left=0.0, right=0.0)
-
-            if len(density) > 0 and np.max(density) > 0:
-                density = density / np.max(density)
+            density = self._evaluate_bounded_kde(
+                key,
+                eval_vals,
+                grid,
+                fallback_mode="histogram",
+                reflect_lo=pop_min,
+                reflect_hi=r_hi,
+            )
 
             x = np.concatenate(([grid[0]], grid, [grid[-1]]))
             y = np.concatenate(([0.0], density, [0.0]))
@@ -685,7 +920,9 @@ class MarginalDistributionsWidget(QWidget):
             p = self.plots[key]
             p.setXRange(pop_min, pop_max, padding=0.0)
             p.setYRange(0.0, 1.2, padding=0.0)
-            p.getAxis("bottom").setTicks(_compute_clean_range_ticks(pop_min, pop_max, max_ticks=3))
+            p.getAxis("bottom").setTicks(
+                self._ticks_for_metric(key, pop_min, pop_max, salt_floor=self._salt_floor)
+            )
             curve.setData(x, y)
             if key in self.value_items:
                 self.value_items[key].setPos(pop_max, 1.18)
@@ -711,6 +948,7 @@ class MarginalDistributionsWidget(QWidget):
                 continue
 
             vals = cluster_df[key].dropna().to_numpy(dtype=np.float64)
+            vals = vals[np.isfinite(vals)]
             if len(vals) == 0:
                 curve.setData([], [])
                 continue
@@ -719,25 +957,22 @@ class MarginalDistributionsWidget(QWidget):
             if pop_bounds is not None:
                 pop_min, pop_max = pop_bounds
             else:
-                pop_min, pop_max = float(np.min(vals)) - 0.1, float(np.max(vals)) + 0.1
-            grid = np.linspace(pop_min, pop_max, 100)
-
-            if len(vals) >= 3 and np.std(vals) > 1e-6:
-                try:
-                    kde = gaussian_kde(vals)
-                    density = kde(grid)
-                except Exception:
-                    counts, bin_edges = np.histogram(vals, bins=np.linspace(pop_min, pop_max, 25), density=True)
-                    centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-                    density = np.interp(grid, centers, counts, left=0.0, right=0.0)
+                pop_min, pop_max = self._bounded_range(key, vals, salt_floor=self._salt_floor)
+            if key == "salt_p_value":
+                eval_vals = np.log10(np.clip(vals, self._salt_floor, 1.0))
+                r_hi: Optional[float] = pop_max
             else:
-                mean_v = float(np.mean(vals))
-                span = max(pop_max - pop_min, 0.1)
-                sigma = max(float(np.std(vals)), span * 0.05)
-                density = np.exp(-((grid - mean_v) ** 2) / (2.0 * (sigma ** 2)))
-
-            if len(density) > 0 and np.max(density) > 0:
-                density = density / np.max(density)
+                eval_vals = vals
+                r_hi = 1.0 if key == "reliability" else None
+            grid = np.linspace(pop_min, pop_max, 100)
+            density = self._evaluate_bounded_kde(
+                key,
+                eval_vals,
+                grid,
+                fallback_mode="gaussian",
+                reflect_lo=pop_min,
+                reflect_hi=r_hi,
+            )
 
             x = np.concatenate(([grid[0]], grid, [grid[-1]]))
             y = np.concatenate(([0.0], density, [0.0]))
@@ -765,12 +1000,19 @@ class MarginalDistributionsWidget(QWidget):
                 val = float("nan")
 
             if np.isfinite(val):
-                line.setValue(val)
+                if key == "salt_p_value":
+                    line_val = float(math.log10(max(self._salt_floor, min(1.0, val))))
+                else:
+                    line_val = val
+                line.setValue(line_val)
                 line.setVisible(True)
             else:
                 line.setVisible(False)
 
-            formatted_val = self._format_metric_value(key, val if np.isfinite(val) else None)
+            if key == "salt_p_value" and np.isfinite(val) and val <= self._salt_floor + 1e-12:
+                formatted_val = f"≤ {self._salt_floor:g}"
+            else:
+                formatted_val = self._format_metric_value(key, val if np.isfinite(val) else None)
             if key in self.value_labels:
                 self.value_labels[key].setText(formatted_val)
             if key in self.value_items:
@@ -2857,14 +3099,14 @@ class ClusteringView(QWidget):
 
         row1_action_bar.addStretch(1)
 
-        self.btn_seed_clusters = QPushButton("Seed clusters")
+        self.btn_seed_clusters = QPushButton("Initialize clusters")
         self.btn_seed_clusters.setToolTip("Discover initial response clusters using Affinity Propagation with exemplar filtering")
         self.btn_seed_clusters.setStyleSheet(CLUSTERS_TOOLBAR_SECONDARY_BTN_STYLE)
         self.btn_seed_clusters.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_seed_clusters.clicked.connect(self.prompt_seed_clusters)
         row1_action_bar.addWidget(self.btn_seed_clusters)
 
-        self.btn_cluster = QPushButton("Run clustering")
+        self.btn_cluster = QPushButton("Cluster all data")
         self.btn_cluster.setToolTip("Configure and run response clustering (Hierarchical, K-Means, GMM)")
         self.btn_cluster.setStyleSheet(CLUSTERS_TOOLBAR_SECONDARY_BTN_STYLE)
         self.btn_cluster.setCursor(Qt.CursorShape.PointingHandCursor)

@@ -571,11 +571,11 @@ class MainWindow(QMainWindow):
         self.clustering_menu = menubar.addMenu("Clustering")
 
         # Group 1: Build clusters
-        self.act_seed_clusters = QAction("Seed clusters…", self)
+        self.act_seed_clusters = QAction("Initialize clusters…", self)
         self.act_seed_clusters.triggered.connect(self._on_seed_clusters)
         self.clustering_menu.addAction(self.act_seed_clusters)
 
-        self.act_hierarchical = QAction("Run clustering…", self)
+        self.act_hierarchical = QAction("Cluster all data…", self)
         self.act_hierarchical.triggered.connect(self._on_hierarchical_clustering)
         self.clustering_menu.addAction(self.act_hierarchical)
 
