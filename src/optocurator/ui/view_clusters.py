@@ -576,7 +576,7 @@ class MarginalDistributionsWidget(QWidget):
         "latency_ms": (0.0, None),
         "jitter_ms": (0.0, None),
         "reliability": (0.0, 1.0),
-        "salt_p_value": (0.0, 1.0),
+        "salt_p_value": (None, None),
     }
     _KDE_BW_SCALE: float = 0.75
 
@@ -773,7 +773,15 @@ class MarginalDistributionsWidget(QWidget):
         if key == "salt_p_value":
             floor_p = float(salt_floor) if salt_floor is not None else cls._infer_salt_floor(vals)
             lo_log = float(math.log10(max(floor_p, 1e-6)))
-            return (lo_log, 0.0)
+            clipped_p = np.clip(vals, floor_p, 1.0)
+            max_p = float(np.max(clipped_p))
+            min_p = float(np.min(clipped_p))
+            max_log = float(math.log10(max(max_p, 1e-6)))
+            if max_p <= min_p + 1e-12 or max_log <= lo_log + 1e-9:
+                hi_log = min(0.0, lo_log + 1.0)
+            else:
+                hi_log = min(0.0, max_log)
+            return (lo_log, hi_log)
 
         domain_lo, domain_hi = cls._METRIC_DOMAIN_BOUNDS.get(key, (None, None))
 
@@ -811,8 +819,15 @@ class MarginalDistributionsWidget(QWidget):
         if key == "salt_p_value":
             floor_lbl = f"≤{salt_floor:g}"
             major: List[Tuple[float, str]] = [(lo, floor_lbl)]
-            start_dec = int(math.ceil(lo + 0.5))
-            for exp in range(start_dec, 1):
+            span_log = max(hi - lo, 1e-6)
+            start_dec = int(math.floor(lo)) + 1
+            end_dec = int(math.ceil(hi)) - 1
+            for exp in range(start_dec, end_dec + 1):
+                f_exp = float(exp)
+                if f_exp <= lo + 1e-6 or f_exp >= hi - 1e-6:
+                    continue
+                if (hi - f_exp) < 0.22 * span_log or (f_exp - lo) < 0.22 * span_log:
+                    continue
                 if exp == 0:
                     lbl = "1"
                 elif exp == -1:
@@ -823,7 +838,9 @@ class MarginalDistributionsWidget(QWidget):
                     lbl = "0.001"
                 else:
                     lbl = f"1e{exp}"
-                major.append((float(exp), lbl))
+                major.append((f_exp, lbl))
+            right_lbl = "1" if abs(hi) < 1e-6 else f"{10.0 ** hi:.2g}"
+            major.append((hi, right_lbl))
             return cls._add_midpoint_subticks(major, lo, hi)
         major = _compute_clean_range_ticks(lo, hi, max_ticks=4, include_start=False)[0]
         return cls._add_midpoint_subticks(major, lo, hi)
@@ -1001,7 +1018,12 @@ class MarginalDistributionsWidget(QWidget):
 
             if np.isfinite(val):
                 if key == "salt_p_value":
-                    line_val = float(math.log10(max(self._salt_floor, min(1.0, val))))
+                    raw_log = float(math.log10(max(self._salt_floor, min(1.0, val))))
+                    pop_bounds = self._pop_bounds.get(key)
+                    if pop_bounds is not None:
+                        line_val = max(pop_bounds[0], min(pop_bounds[1], raw_log))
+                    else:
+                        line_val = raw_log
                 else:
                     line_val = val
                 line.setValue(line_val)

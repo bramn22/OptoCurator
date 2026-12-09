@@ -255,7 +255,7 @@ def test_marginal_distributions_populate_on_load(qapp):
         view_range = plot.viewRange()
         # Ensure the indicator is within the plot X-range
         x_min, x_max = view_range[0]
-        assert x_min <= val <= x_max
+        assert x_min - 1e-9 <= line.value() <= x_max + 1e-9
 
     view.close()
 

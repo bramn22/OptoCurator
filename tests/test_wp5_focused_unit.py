@@ -462,9 +462,9 @@ def test_wp5_marginal_kde_constant_boundary_values(qapp):
         assert np.all(x >= 0.0) and np.all(x <= 1.0) and np.all(np.isfinite(y))
 
         s_lo, s_hi = widget._pop_bounds["salt_p_value"]
-        assert s_lo < s_hi and s_hi == 0.0
+        assert s_lo < s_hi <= 0.0
         sx, sy = widget.curves["salt_p_value"].getData()
-        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= 0.0 + 1e-12) and np.all(np.isfinite(sy))
+        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= s_hi + 1e-12) and np.all(np.isfinite(sy))
 
         # Case 2: all reliability == 0.0 and salt_p_value == 0.0
         df_zero = pd.DataFrame(
@@ -485,9 +485,9 @@ def test_wp5_marginal_kde_constant_boundary_values(qapp):
         assert np.all(x >= 0.0) and np.all(x <= 1.0) and np.all(np.isfinite(y))
 
         s_lo, s_hi = widget._pop_bounds["salt_p_value"]
-        assert s_lo < s_hi and s_hi == 0.0
+        assert s_lo < s_hi <= 0.0
         sx, sy = widget.curves["salt_p_value"].getData()
-        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= 0.0 + 1e-12) and np.all(np.isfinite(sy))
+        assert np.all(sx >= s_lo - 1e-12) and np.all(sx <= s_hi + 1e-12) and np.all(np.isfinite(sy))
     finally:
         widget.close()
 
@@ -606,16 +606,18 @@ def test_wp5_marginal_axis_bounds_and_clean_ticks(qapp):
     try:
         widget.show()
 
-        # 2. 100-permutation SALT floor (1/101 ~ 0.0099 -> log10 bounds (-2.0, 0.0))
-        df_100 = pd.DataFrame(
+        # 2. Full-range SALT p dataset [0.0099, 1.0] (100 perms) + latency/jitter/reliability checks
+        import math
+
+        df_full = pd.DataFrame(
             {
                 "latency_ms": [2.0, 4.5, 7.0, 9.5],
                 "jitter_ms": [0.3, 0.8, 1.4, 2.2],
                 "reliability": [0.4, 0.6, 0.8, 0.9],
-                "salt_p_value": [1.0 / 101.0, 0.03, 0.08, 0.25],
+                "salt_p_value": [1.0 / 101.0, 0.03, 0.25, 1.0],
             }
         )
-        widget.update_distributions(df_100)
+        widget.update_distributions(df_full)
         qapp.processEvents()
 
         # latency_ms and jitter_ms: start at 0.0, strict padding=0.0 viewRange, uniform major ticks, midpoint subticks, edge "0" drawn
@@ -646,16 +648,15 @@ def test_wp5_marginal_axis_bounds_and_clean_ticks(qapp):
         rel_drawn = _drawn_labels(rel_ax)
         assert "0" in rel_drawn and "1" in rel_drawn
 
-        # salt_p_value (100 perms): log10 bounds (-2.0, 0.0), strict padding=0.0 viewRange, leftmost tick "≤0.01", drawn, midpoint subticks
-        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-2.0), pytest.approx(0.0))
-        salt_xr_100 = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
-        assert salt_xr_100[0] == pytest.approx(-2.0, abs=1e-9)
-        assert salt_xr_100[1] == pytest.approx(0.0, abs=1e-9)
         salt_ax = widget.plots["salt_p_value"].getAxis("bottom")
-        assert salt_ax._tickLevels[0][0] == (pytest.approx(-2.0), "≤0.01")
+
+        # SALT Case 4: Full-range dataset [0.0099, 1.0] -> (-2.0, 0.0), labels ["≤0.01", "0.1", "1"]
+        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-2.0), pytest.approx(0.0))
+        salt_xr_full = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
+        assert salt_xr_full[0] == pytest.approx(-2.0, abs=1e-9)
+        assert salt_xr_full[1] == pytest.approx(0.0, abs=1e-9)
         _assert_midpoint_subticks(salt_ax)
-        salt_drawn_100 = _drawn_labels(salt_ax)
-        assert "≤0.01" in salt_drawn_100 and "1" in salt_drawn_100
+        assert _drawn_labels(salt_ax) == ["≤0.01", "0.1", "1"]
 
         # Candidate value mapping in log10 space: 0.1 -> -1.0, 1/101 -> clamped to -2.0 with readout "≤ 0.01"
         widget.set_candidate_values({"salt_p_value": 0.1})
@@ -664,26 +665,45 @@ def test_wp5_marginal_axis_bounds_and_clean_ticks(qapp):
         assert widget.lines["salt_p_value"].value() == pytest.approx(-2.0)
         assert widget.value_labels["salt_p_value"].text() == "≤ 0.01"
 
-        # 3. 1000-permutation SALT floor (1/1001 ~ 0.000999 -> log10 bounds (-3.0, 0.0), strict padding=0.0, "≤0.001" drawn)
-        df_1000 = pd.DataFrame(
-            {
-                "latency_ms": [2.0, 4.5, 7.0, 9.5],
-                "jitter_ms": [0.3, 0.8, 1.4, 2.2],
-                "reliability": [0.4, 0.6, 0.8, 0.9],
-                "salt_p_value": [1.0 / 1001.0, 0.005, 0.04, 0.20],
-            }
-        )
+        # SALT Case 1: Cutoff dataset [0.0099, 0.05] -> (-2.0, log10(0.05)), labels ["≤0.01", "0.05"], 1 midpoint subtick
+        df_cutoff = df_full.copy()
+        df_cutoff["salt_p_value"] = [1.0 / 101.0, 0.02, 0.03, 0.05]
+        widget.update_distributions(df_cutoff)
+        qapp.processEvents()
+
+        hi_005 = math.log10(0.05)
+        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-2.0), pytest.approx(hi_005))
+        salt_xr_cut = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
+        assert salt_xr_cut[0] == pytest.approx(-2.0, abs=1e-9)
+        assert salt_xr_cut[1] == pytest.approx(hi_005, abs=1e-9)
+        assert _drawn_labels(salt_ax) == ["≤0.01", "0.05"]
+        _assert_midpoint_subticks(salt_ax)
+        assert len(salt_ax._tickLevels[1]) == 1
+
+        # SALT Case 2: Constant at floor (all 0.0099 / all 0.01) -> (-2.0, -1.0), labels ["≤0.01", "0.1"]
+        for const_vals in ([1.0 / 101.0] * 4, [0.01] * 4):
+            df_const = df_full.copy()
+            df_const["salt_p_value"] = const_vals
+            widget.update_distributions(df_const)
+            qapp.processEvents()
+            assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-2.0), pytest.approx(-1.0))
+            salt_xr_const = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
+            assert salt_xr_const[0] == pytest.approx(-2.0, abs=1e-9)
+            assert salt_xr_const[1] == pytest.approx(-1.0, abs=1e-9)
+            assert _drawn_labels(salt_ax) == ["≤0.01", "0.1"]
+
+        # SALT Case 3: 1000-perm dataset [0.000999, 0.05] -> (-3.0, log10(0.05)), labels ["≤0.001", "0.01", "0.05"]
+        df_1000 = df_full.copy()
+        df_1000["salt_p_value"] = [1.0 / 1001.0, 0.005, 0.02, 0.05]
         widget.update_distributions(df_1000)
         qapp.processEvents()
 
-        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-3.0), pytest.approx(0.0))
+        assert widget._pop_bounds["salt_p_value"] == (pytest.approx(-3.0), pytest.approx(hi_005))
         salt_xr_1000 = widget.plots["salt_p_value"].getViewBox().viewRange()[0]
         assert salt_xr_1000[0] == pytest.approx(-3.0, abs=1e-9)
-        assert salt_xr_1000[1] == pytest.approx(0.0, abs=1e-9)
-        assert salt_ax._tickLevels[0][0] == (pytest.approx(-3.0), "≤0.001")
+        assert salt_xr_1000[1] == pytest.approx(hi_005, abs=1e-9)
         _assert_midpoint_subticks(salt_ax)
-        salt_drawn_1000 = _drawn_labels(salt_ax)
-        assert "≤0.001" in salt_drawn_1000 and "1" in salt_drawn_1000
+        assert _drawn_labels(salt_ax) == ["≤0.001", "0.01", "0.05"]
 
         widget.set_candidate_values({"salt_p_value": 1.0 / 1001.0})
         assert widget.lines["salt_p_value"].value() == pytest.approx(-3.0)
